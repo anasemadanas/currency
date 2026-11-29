@@ -1,0 +1,157 @@
+[1mdiff --git a/README.md b/README.md[m
+[1mindex 5abff6a..add6232 100644[m
+[1m--- a/README.md[m
+[1m+++ b/README.md[m
+[36m@@ -22,6 +22,67 @@[m [mCurrencies: USD, EUR, GBP, JPY, CAD, JOD (edit `CURRENCIES` in `config.php` to c[m
+    C:\xampp\mysql\bin\mysql.exe -u root < setup.sql[m
+    ```[m
+ [m
+[32m+[m[32mFor an existing database, do not run `setup.sql`. Apply only missing[m
+[32m+[m[32mmigrations, in this order:[m
+[32m+[m
+[32m+[m[32m1. `migrations/20261127_email_verification.sql` adds verification fields and[m
+[32m+[m[32m   marks existing accounts verified.[m
+[32m+[m[32m2. `migrations/20261127_profile_preferred_currency.sql` adds the preferred[m
+[32m+[m[32m   currency column with a USD default.[m
+[32m+[m[32m3. `migrations/20261127_subscription_plans.sql` adds the Free/Pro plan schema[m
+[32m+[m[32m   and assigns existing users to Free.[m
+[32m+[m[32m4. `migrations/20261127_subscription_plans_assignment_start_correction.sql`[m
+[32m+[m[32m   corrects the start date of affected initial Free assignments from step 3.[m
+[32m+[m
+[32m+[m[32mFor a new database, run `setup.sql` first, then apply steps 3 and 4. The fresh[m
+[32m+[m[32mschema already includes the email-verification and preferred-currency columns[m
+[32m+[m[32mfrom steps 1 and 2. For an existing database, never run `setup.sql`; apply only[m
+[32m+[m[32mthe migrations that are not already present.[m
+[32m+[m
+[32m+[m[32mEach migration is a one-time operation. Before considering step 3, check[m
+[32m+[m[32mwhether its schema is already present:[m
+[32m+[m
+[32m+[m[32m```powershell[m
+[32m+[m[32m$mysql = 'C:\xampp\mysql\bin\mysql.exe'[m
+[32m+[m[32m& $mysql -u root smart_currency -e "SELECT (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'plan_code') AS plan_code_column, (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('subscription_plans', 'subscription_plan_entitlements', 'user_plan_assignments')) AS subscription_tables;"[m
+[32m+[m[32m```[m
+[32m+[m
+[32m+[m[32mThe expected values for an applied migration are `plan_code_column = 1` and[m
+[32m+[m[32m`subscription_tables = 3`. If all three tables exist, verify the seed data[m
+[32m+[m[32mbefore deciding whether the migration completed:[m
+[32m+[m
+[32m+[m[32m```powershell[m
+[32m+[m[32m& $mysql -u root smart_currency -e "SELECT plan_code FROM subscription_plans ORDER BY plan_code; SELECT plan_code, COUNT(*) AS entitlement_count FROM subscription_plan_entitlements GROUP BY plan_code ORDER BY plan_code;"[m
+[32m+[m[32m```[m
+[32m+[m
+[32m+[m[32mThe plans should be `free` and `pro`, with five entitlement rows for each. If[m
+[32m+[m[32mthe migration is already applied, do not run it again. If the schema check[m
+[32m+[m[32mshows a partial migration, inspect the database before taking action rather[m
+[32m+[m[32mthan rerunning the script.[m
+[32m+[m
+[32m+[m[32mFrom the project directory, apply step 3 only when those checks confirm it is[m
+[32m+[m[32mnot already applied:[m
+[32m+[m
+[32m+[m[32m```powershell[m
+[32m+[m[32mGet-Content .\migrations\20261127_subscription_plans.sql | C:\xampp\mysql\bin\mysql.exe -u root smart_currency[m
+[32m+[m[32m```[m
+[32m+[m
+[32m+[m[32mStep 4 must only be considered after step 3 and after reviewing its SQL. Check[m
+[32m+[m[32mwhether affected rows remain with:[m
+[32m+[m
+[32m+[m[32m```powershell[m
+[32m+[m[32m& $mysql -u root smart_currency -e "SELECT COUNT(*) AS pending_corrections FROM user_plan_assignments a JOIN users u ON u.id = a.user_id WHERE a.assignment_source = 'migration' AND a.plan_code = 'free' AND a.ends_at IS NULL AND a.starts_at = u.created_at AND a.starts_at <> a.created_at;"[m
+[32m+[m[32m```[m
+[32m+[m
+[32m+[m[32mOnly a nonzero result indicates rows targeted by the correction; zero means no[m
+[32m+[m[32mcorrection is pending. Do not rerun the original subscription migration to[m
+[32m+[m[32mapply this correction. If rows are pending, review step 4's SQL and apply it[m
+[32m+[m[32monce with:[m
+[32m+[m
+[32m+[m[32m```powershell[m
+[32m+[m[32mGet-Content .\migrations\20261127_subscription_plans_assignment_start_correction.sql | C:\xampp\mysql\bin\mysql.exe -u root smart_currency[m
+[32m+[m[32m```[m
+[32m+[m
+ ## Run[m
+ [m
+ From this folder:[m
+[36m@@ -30,36 +91,70 @@[m [mFrom this folder:[m
+ C:\xampp\php\php.exe -S localhost:8000[m
+ ```[m
+ [m
+[31m-Open http://localhost:8000 (you are sent to the login page first).[m
+[32m+[m[32mOpen http://localhost:8000. The converter is public; sign in only to save or[m
+[32m+[m[32mreview personal conversion history.[m
+[32m+[m
+[32m+[m[32m## First administrator[m
+[32m+[m
+[32m+[m[32mFresh database setup no longer inserts a shared administrator account. Create[m
+[32m+[m[32mthe first administrator from a local terminal after the tables exist. The[m
+[32m+[m[32minitializer is CLI-only, refuses to run if an administrator already exists,[m
+[32m+[m[32mand does not change existing users.[m
+[32m+[m
+[32m+[m[32mIn PowerShell, enter a hidden password prompt and run:[m
+[32m+[m
+[32m+[m[32m```powershell[m
+[32m+[m[32m$secure = Read-Host "Initial administrator password" -AsSecureString[m
+[32m+[m[32m$env:ADMIN_INITIAL_PASSWORD = [Net.NetworkCredential]::new("", $secure).Password[m
+[32m+[m[32m& C:\xampp\php\php.exe .\initialize_admin.php[m
+[32m+[m[32mRemove-Item Env:ADMIN_INITIAL_PASSWORD[m
+[32m+[m[32m```[m
+ [m
+[31m-## Default login[m
+[32m+[m[32mThe initializer prompts for username and email and requires a password of at[m
+[32m+[m[32mleast 12 characters. If the command fails, correct the reported issue and run it[m
+[32m+[m[32magain. Never rerun `setup.sql` against an existing database: it drops the app's[m
+[32m+[m[32mtables and data.[m
+ [m
+[31m-- Username: `admin`[m
+[31m-- Password: `admin12345`[m
+[32m+[m[32m## Password reset email[m
+ [m
+[31m-**Change it after the first login:** log out, click "Forgot your password?",[m
+[31m-enter `admin`, open the reset link that appears, and choose a new password.[m
+[32m+[m[32mSet `APP_BASE_URL` to the public site URL and `MAIL_FROM` to a sender address in[m
+[32m+[m[32mthe local `config.php` (or the matching environment variables). Configure PHP's[m
+[32m+[m[32mmail transport through the host. Use HTTPS for `APP_BASE_URL` in production.[m
+[32m+[m[32mUntil mail is configured and verified, new users cannot receive verification[m
+[32m+[m[32mlinks and cannot log in. Reset and verification pages return generic responses[m
+[32m+[m[32mwhere appropriate and never print action tokens.[m
+ [m
+ ## Pages[m
+ [m
+ | Page         | Who        | What                                              |[m
+ |--------------|------------|---------------------------------------------------|[m
+ | `login.php`  | everyone   | Log in                                            |[m
+[31m-| `forgot.php` | everyone   | Create a password reset link (shown on screen)    |[m
+[31m-| `reset.php`  | everyone   | Set a new password from a reset link              |[m
+[31m-| `index.php`  | logged in  | Converter + your last 5 conversions               |[m
+[32m+[m[32m| `register.php` | everyone | Register; new accounts require email verification |[m
+[32m+[m[32m| `verify.php` | everyone | Verify an email address                           |[m
+[32m+[m[32m| `resend-verification.php` | everyone | Request another verification email |[m
+[32m+[m[32m| `profile.php` | logged in | View and update account settings                 |[m
+[32m+[m[32m| `forgot.php` | everyone   | Request password reset instructions by email     |[m
+[32m+[m[32m| `reset.php`  | everyone   | Set a new password from an emailed reset link     |[m
+[32m+[m[32m| `index.php`  | everyone   | Public converter; signed-in users see their last 5 conversions |[m
+ | `logs.php`   | logged in  | All your conversions (admins see everyone's)      |[m
+ | `admin.php`  | admin only | List users, create users                          |[m
+ [m
+ ## Notes[m
+ [m
+[31m-- **Demo mode password reset:** in production the reset link would be emailed;[m
+[31m-  here it is shown on screen. Links expire after 30 minutes and only a SHA-256[m
+[31m-  hash of the token is stored.[m
+[32m+[m[32m- Rates are cached on the server until the provider's stated next update (with[m
+[32m+[m[32m  a bounded fallback if that timestamp is missing). If the provider is[m
+[32m+[m[32m  unavailable, a cached quote up to 24 hours old may be used with a stale-data[m
+[32m+[m[32m  warning.[m
+[32m+[m[32m- Password reset links expire after 30 minutes; only a SHA-256 token hash is[m
+[32m+[m[32m  stored. Delivery uses PHP's configured `mail()` transport.[m
+[32m+[m[32m- Registration verification tokens are also stored as SHA-256 hashes, expire[m
+[32m+[m[32m  after 24 hours, and become unusable after verification or resend.[m
+[32m+[m[32m- Login and reset requests are throttled using lock-protected files in the[m
+[32m+[m[32m  system temporary directory. Ensure the PHP process can write there and that[m
+[32m+[m[32m  the temporary directory is private to the application user in production.[m
+ - All SQL with user input uses prepared statements (procedural mysqli).[m
+ - All output is escaped with `htmlentities()`; every form has a CSRF token.[m
+ - Code layout: pages handle the request and render; SQL lives in `includes/users.php`[m
+   and `includes/conversions.php`; the rate API call is in `includes/rates.php`;[m
+   sessions/login/CSRF are in `includes/auth.php`.[m
+[31m-- Rates By [Exchange Rate API](https://www.exchangerate-api.com) (link required by[m
+[31m-  their terms, shown in the footer of every page).[m
+[32m+[m[32m- Rates are provided by [ExchangeRate-API](https://www.exchangerate-api.com).[m
