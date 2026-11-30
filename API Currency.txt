@@ -5,3 +5,5 @@ https://www.goldapi.io/
 https://github.com/fawazahmed0/exchange-api
 
 https://www.exchangerate-api.com/
+
+wasmer.io
