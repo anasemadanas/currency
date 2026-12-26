@@ -1,70 +1,12 @@
-name: Deploy to ByetHost
-
-on:
-  push:
-    branches:
-      - main
-  workflow_dispatch:
-
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Generate Secure Configuration
-        env:
-          DB_HOST: ${{ secrets.DB_HOST }}
-          DB_USERNAME: ${{ secrets.DB_USERNAME }}
-          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-          DB_NAME: ${{ secrets.DB_NAME }}
-        run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-
-          config = Path("config.php")
-          content = config.read_text(encoding="utf-8")
-
-          keys = [
-              "DB_HOST",
-              "DB_USERNAME",
-              "DB_PASSWORD",
-              "DB_NAME"
-          ]
-
-          for key in keys:
-              value = os.environ.get(key)
-
-              if not value:
-                  raise ValueError(f"Missing secret: {key}")
-
-              escaped = value.replace("\\", "\\\\").replace("'", "\\'")
-              target = f"getenv('{key}')"
-
-              if target not in content:
-                  raise ValueError(f"Missing config entry: {key}")
-
-              content = content.replace(target, "'" + escaped + "'")
-
-          content = content.replace(
-              "getenv('APP_BASE_URL')",
-              "'https://mlbench.byethost10.com'"
-          )
-
-          config.write_text(content, encoding="utf-8")
-          PY
-
       - name: Deploy to ByetHost
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_SERVER }}
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
-          server-dir: htdocs/
+          server-dir: /htdocs/
           state-name: .ftp-deploy-php-state.json
+          dangerous-clean-slate: true
           log-level: verbose
           exclude: |
             **/.git*
