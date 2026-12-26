@@ -23,7 +23,10 @@ jobs:
         run: |
           python3 - <<'PY'
           import os
-          import base64
+          from pathlib import Path
+
+          config = Path("config.php")
+          content = config.read_text(encoding="utf-8")
 
           keys = [
               "DB_HOST",
@@ -32,17 +35,26 @@ jobs:
               "DB_NAME"
           ]
 
-          with open("config.local.php", "w") as f:
-              f.write("<?php\n")
-              for key in keys:
-                  value = os.environ[key]
-                  if not value:
-                      raise ValueError(f"Missing secret: {key}")
-                  encoded = base64.b64encode(
-                      f"{key}={value}".encode()
-                  ).decode()
-                  f.write(f"putenv(base64_decode('{encoded}'));\n")
-              f.write("putenv('APP_BASE_URL=https://mlbench.byethost10.com');\n")
+          for key in keys:
+              value = os.environ.get(key)
+
+              if not value:
+                  raise ValueError(f"Missing secret: {key}")
+
+              escaped = value.replace("\\", "\\\\").replace("'", "\\'")
+              target = f"getenv('{key}')"
+
+              if target not in content:
+                  raise ValueError(f"Missing config entry: {key}")
+
+              content = content.replace(target, "'" + escaped + "'")
+
+          content = content.replace(
+              "getenv('APP_BASE_URL')",
+              "'https://mlbench.byethost10.com'"
+          )
+
+          config.write_text(content, encoding="utf-8")
           PY
 
       - name: Deploy to ByetHost
@@ -52,9 +64,13 @@ jobs:
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
           server-dir: /htdocs/
+          state-name: .ftp-deploy-php-state.json
+          log-level: verbose
           exclude: |
             **/.git*
             **/.git*/**
             **/node_modules/**
             **/.env*
-            **/.config.local.php
+            **/config.local.php
+            **/*.sql
+            **/tatus --short
