@@ -14,6 +14,37 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Generate Secure Configuration
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import base64
+
+          keys = [
+              "DB_HOST",
+              "DB_USERNAME",
+              "DB_PASSWORD",
+              "DB_NAME"
+          ]
+
+          with open("config.local.php", "w") as f:
+              f.write("<?php\n")
+              for key in keys:
+                  value = os.environ[key]
+                  if not value:
+                      raise ValueError(f"Missing secret: {key}")
+                  encoded = base64.b64encode(
+                      f"{key}={value}".encode()
+                  ).decode()
+                  f.write(f"putenv(base64_decode('{encoded}'));\n")
+              f.write("putenv('APP_BASE_URL=https://mlbench.byethost10.com');\n")
+          PY
+
       - name: Deploy to ByetHost
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
@@ -26,4 +57,4 @@ jobs:
             **/.git*/**
             **/node_modules/**
             **/.env*
-            **/config.local.php
+            **/.config.local.php
