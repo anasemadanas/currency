@@ -2,4 +2,4 @@ _reference/
 .env
 config.local.php
 .env.*
-.agent
+.agent/
