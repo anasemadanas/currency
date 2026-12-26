@@ -63,7 +63,7 @@ jobs:
           server: ${{ secrets.FTP_SERVER }}
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
-          server-dir: /htdocs/
+          server-dir: htdocs/
           state-name: .ftp-deploy-php-state.json
           log-level: verbose
           exclude: |
