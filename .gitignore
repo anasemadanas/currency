@@ -1,2 +1,4 @@
-config.php
 _reference/
+.env
+config.local.php
+.env.*

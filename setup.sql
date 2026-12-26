@@ -1,13 +1,4 @@
--- Smart Currency Converter database.
--- Re-runnable: drops and recreates the tables (all data is lost).
-
-CREATE DATABASE IF NOT EXISTS smart_currency CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE smart_currency;
-
-DROP TABLE IF EXISTS conversions;
-DROP TABLE IF EXISTS users;
-
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     username VARCHAR(50) NOT NULL UNIQUE,
     email VARCHAR(128) NOT NULL UNIQUE,
@@ -21,9 +12,9 @@ CREATE TABLE users (
     reset_expires DATETIME NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_email_verification_token_hash (verification_token_hash)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE conversions (
+CREATE TABLE IF NOT EXISTS conversions (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     user_id INT UNSIGNED NOT NULL,
     from_currency CHAR(3) NOT NULL,
@@ -34,7 +25,8 @@ CREATE TABLE conversions (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_user_id (user_id),
     INDEX idx_created_at (created_at),
-    CONSTRAINT fk_conversions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-) ENGINE=InnoDB;
-
--- Create the first administrator explicitly with initialize_admin.php after setup.
+    CONSTRAINT fk_conversions_user
+        FOREIGN KEY (user_id)
+        REFERENCES users(id)
+        ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
