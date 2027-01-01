@@ -2,6 +2,15 @@
 require_once "includes/auth.php";
 require_once "includes/i18n.php";
 require_once "includes/market_data.php";
+require_once "includes/subscription.php";
+
+$user = current_user();
+$subscription = null;
+if ($user) {
+    require_once "includes/db.php";
+    $subscription = subscription_for_user($conn, (int) $user["id"]);
+}
+$canViewHistoricalCharts = subscription_allows_historical_charts($subscription ?? []);
 
 $market = market_crypto_market_list();
 $cryptoCoins = $market["coins"];
@@ -114,6 +123,7 @@ include "includes/header.php";
         </p>
     </section>
 
+    <?php if ($canViewHistoricalCharts): ?>
     <section class="history-card market-chart"
              id="cryptoHistoryChart"
              data-market-chart
@@ -169,6 +179,15 @@ include "includes/header.php";
         <p class="market-attribution">
             <a href="https://www.coingecko.com/en/api" rel="noopener noreferrer" target="_blank"><?= htmlentities(app_text("market_source_crypto"), ENT_QUOTES, "UTF-8") ?></a>
         </p>
+    </section>
+    <?php endif; ?>
+<?php endif; ?>
+
+<?php if (!$canViewHistoricalCharts): ?>
+    <section class="history-card market-chart-access" role="status">
+        <h2><?= htmlentities(app_text("crypto_history_chart"), ENT_QUOTES, "UTF-8") ?></h2>
+        <p><?= htmlentities(app_text("historical_chart_subscription_required"), ENT_QUOTES, "UTF-8") ?></p>
+        <a class="history-button" href="plans.php"><?= htmlentities(app_text("compare_plans"), ENT_QUOTES, "UTF-8") ?></a>
     </section>
 <?php endif; ?>
 

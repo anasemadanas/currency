@@ -1,5 +1,6 @@
 <?php
 require_once "config.php";
+require_once "includes/currency_metadata.php";
 require_once "includes/auth.php";
 require_once "includes/i18n.php";
 
@@ -61,13 +62,14 @@ include "includes/header.php";
           data-request-error="<?= htmlentities(app_text("conversion_request_failed"), ENT_QUOTES, "UTF-8") ?>"
           data-response-error="<?= htmlentities(app_text("conversion_response_failed"), ENT_QUOTES, "UTF-8") ?>"
           data-loading-text="<?= htmlentities(app_text("loading_rates"), ENT_QUOTES, "UTF-8") ?>"
+          data-currency-minor-units="<?= htmlentities(json_encode(currency_minor_units_map()), ENT_QUOTES, "UTF-8") ?>"
           >
         <?= csrf_field() ?>
 
         <div class="input-group amount-group">
             <label for="amount"><?= htmlentities(app_text("amount"), ENT_QUOTES, "UTF-8") ?></label>
             <input type="number" id="amount" name="amount" value="<?= htmlentities($amount) ?>"
-                   min="0.01" step="0.01" placeholder="<?= htmlentities(app_text("amount_placeholder"), ENT_QUOTES, "UTF-8") ?>" required>
+                   min="<?= currency_minor_units($from) === 0 ? "1" : "0.01" ?>" step="<?= currency_minor_units($from) === 0 ? "1" : "0." . str_repeat("0", currency_minor_units($from) - 1) . "1" ?>" placeholder="<?= htmlentities(app_text("amount_placeholder"), ENT_QUOTES, "UTF-8") ?>" required>
         </div>
 
         <div class="input-group currency-group">
@@ -111,6 +113,7 @@ include "includes/header.php";
 </section>
 
 <section class="history-card" data-local-history
+         data-currency-minor-units="<?= htmlentities(json_encode(currency_minor_units_map()), ENT_QUOTES, "UTF-8") ?>"
          data-history-owner-key="<?= htmlentities($historyOwnerKey, ENT_QUOTES, "UTF-8") ?>"
          data-locale="<?= htmlentities(app_locale(), ENT_QUOTES, "UTF-8") ?>"
          data-limit="5"

@@ -2,8 +2,10 @@
 require_once "includes/auth.php";
 require_once "includes/i18n.php";
 require_once "includes/market_data.php";
+require_once "includes/subscription.php";
 
-header("Cache-Control: no-store, max-age=0");
+header("Cache-Control: private, no-store, max-age=0");
+header("Vary: Cookie");
 header("Content-Type: application/json; charset=UTF-8");
 
 function market_history_respond($payload, $status)
@@ -31,7 +33,30 @@ if ($type !== "crypto" || $coinId === "" || $days === "") {
     ], 400);
 }
 
-$history = market_crypto_history($coinId, $days);
+$user = current_user();
+if (!$user) {
+    market_history_respond([
+        "ok" => false,
+        "message" => app_text("historical_chart_subscription_required"),
+    ], 401);
+}
+
+require_once "includes/db.php";
+$subscription = subscription_for_user($conn, (int) $user["id"]);
+$authorizedResult = subscription_historical_chart_request(
+    $user,
+    $subscription,
+    static function () use ($coinId, $days) {
+        return market_crypto_history($coinId, $days);
+    }
+);
+if ($authorizedResult["status"] !== 200) {
+    market_history_respond([
+        "ok" => false,
+        "message" => app_text("historical_chart_subscription_required"),
+    ], $authorizedResult["status"]);
+}
+$history = $authorizedResult["data"];
 if ($history["status"] === "invalid") {
     market_history_respond([
         "ok" => false,

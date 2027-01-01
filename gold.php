@@ -3,8 +3,16 @@ require_once "config.php";
 require_once "includes/auth.php";
 require_once "includes/i18n.php";
 require_once "includes/market_data.php";
+require_once "includes/subscription.php";
 
-$gold = market_gold_data();
+$user = current_user();
+$subscription = null;
+if ($user) {
+    require_once "includes/db.php";
+    $subscription = subscription_for_user($conn, (int) $user["id"]);
+}
+$canViewHistoricalCharts = subscription_allows_historical_charts($subscription ?? []);
+$gold = market_gold_data($canViewHistoricalCharts);
 $goldLocal = market_jordan_gold_bulletin();
 $exchangeRates = get_supported_currency_rates("USD");
 $currencyRates = $exchangeRates["rates"];
@@ -291,6 +299,7 @@ include "includes/header.php";
     </section>
 <?php endif; ?>
 
+<?php if ($canViewHistoricalCharts): ?>
 <section class="history-card market-chart"
          id="goldHistoryChart"
          data-market-chart
@@ -346,6 +355,13 @@ include "includes/header.php";
 </section>
 
 <script type="application/json" id="goldHistoryData"><?= $historyJson === false ? "[]" : $historyJson ?></script>
+<?php else: ?>
+<section class="history-card market-chart-access" role="status">
+    <h2><?= htmlentities(app_text("gold_history_chart"), ENT_QUOTES, "UTF-8") ?></h2>
+    <p><?= htmlentities(app_text("historical_chart_subscription_required"), ENT_QUOTES, "UTF-8") ?></p>
+    <a class="history-button" href="plans.php"><?= htmlentities(app_text("compare_plans"), ENT_QUOTES, "UTF-8") ?></a>
+</section>
+<?php endif; ?>
 <p class="market-disclaimer"><?= htmlentities(app_text("market_disclaimer"), ENT_QUOTES, "UTF-8") ?></p>
 
 <script src="assets/market.js"></script>

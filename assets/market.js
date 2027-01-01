@@ -475,6 +475,8 @@ function initializeMarketChart(chart, goldCurrency) {
     let points = [];
     let marker = null;
     let lastLoadedCoin = null;
+    let lastLoadedDays = null;
+    let inFlightHistoryKey = null;
     let abortController = null;
     let goldPoints = [];
 
@@ -636,11 +638,21 @@ function initializeMarketChart(chart, goldCurrency) {
             showStatus(chart.dataset.noDataMessage);
             return;
         }
+        const requestedCoin = coin.value;
+        const requestedDays = period.value;
+        const requestKey = requestedCoin + ":" + requestedDays;
+        if (inFlightHistoryKey === requestKey) {
+            return;
+        }
+        if (lastLoadedCoin === requestedCoin && lastLoadedDays === requestedDays && points.length > 1) {
+            return;
+        }
         if (abortController) {
             abortController.abort();
         }
         abortController = new AbortController();
         const requestController = abortController;
+        inFlightHistoryKey = requestKey;
         button.disabled = true;
         status.textContent = chart.dataset.loadingMessage;
         status.hidden = false;
@@ -651,8 +663,8 @@ function initializeMarketChart(chart, goldCurrency) {
 
         const url = new URL(chart.dataset.historyUrl, window.location.href);
         url.searchParams.set("type", "crypto");
-        url.searchParams.set("id", coin.value);
-        url.searchParams.set("days", period.value);
+        url.searchParams.set("id", requestedCoin);
+        url.searchParams.set("days", requestedDays);
         try {
             const response = await fetch(url, {
                 headers: { "Accept": "application/json" },
@@ -669,6 +681,9 @@ function initializeMarketChart(chart, goldCurrency) {
             if (!response.ok || !result.ok || !Array.isArray(result.points)) {
                 throw new Error(result.message || chart.dataset.requestError);
             }
+            if (requestController.signal.aborted || coin.value !== requestedCoin || period.value !== requestedDays) {
+                return;
+            }
             const historyPoints = result.points.map(function (point) {
                 return { t: Number(point.t), price: Number(point.price) };
             }).filter(function (point) {
@@ -677,7 +692,8 @@ function initializeMarketChart(chart, goldCurrency) {
             if (historyPoints.length < 2) {
                 throw new Error(chart.dataset.noDataMessage);
             }
-            lastLoadedCoin = coin.value;
+            lastLoadedCoin = requestedCoin;
+            lastLoadedDays = requestedDays;
             chart.dataset.chartStale = result.stale ? "true" : "false";
             draw(
                 historyPoints,
@@ -691,6 +707,8 @@ function initializeMarketChart(chart, goldCurrency) {
             }
         } finally {
             if (abortController === requestController) {
+                abortController = null;
+                inFlightHistoryKey = null;
                 button.disabled = false;
             }
         }
@@ -746,7 +764,14 @@ function initializeMarketChart(chart, goldCurrency) {
     const loadButton = chart.querySelector("[data-chart-load]");
     loadButton.addEventListener("click", loadCryptoHistory);
     coin.addEventListener("change", function () {
+        if (abortController) {
+            abortController.abort();
+            abortController = null;
+            inFlightHistoryKey = null;
+            loadButton.disabled = false;
+        }
         lastLoadedCoin = null;
+        lastLoadedDays = null;
         points = [];
         svg.replaceChildren();
         tooltip.hidden = true;
@@ -758,7 +783,15 @@ function initializeMarketChart(chart, goldCurrency) {
         staleNotice.hidden = true;
     });
     period.addEventListener("change", function () {
-        if (lastLoadedCoin === coin.value) {
+        const shouldReload = abortController !== null || lastLoadedCoin === coin.value;
+        if (abortController) {
+            abortController.abort();
+            abortController = null;
+            inFlightHistoryKey = null;
+            loadButton.disabled = false;
+        }
+        lastLoadedDays = null;
+        if (shouldReload) {
             loadCryptoHistory();
         }
     });

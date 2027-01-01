@@ -6,6 +6,7 @@ require_once "includes/db.php";
 require_once "includes/users.php";
 require_once "includes/subscription.php";
 require_once "includes/i18n.php";
+require_once "includes/currency_metadata.php";
 
 $userId = (int) current_user()["id"];
 $historyOwnerKey = "account:" . $userId;
@@ -78,7 +79,7 @@ include "includes/header.php";
         <a class="dashboard-link" href="plans.php"><?= htmlentities(app_text("compare_plans"), ENT_QUOTES, "UTF-8") ?></a>
     </div>
     <div class="dashboard-plan-limits">
-        <p><strong><?= htmlentities(app_text("favorite_currencies"), ENT_QUOTES, "UTF-8") ?>:</strong> <?= htmlentities($favoriteLimit === null ? app_text("unlimited") : app_text("up_to_count", ["count" => number_format($favoriteLimit)]), ENT_QUOTES, "UTF-8") ?></p>
+        <p><strong><?= htmlentities(app_text("favorite_currencies"), ENT_QUOTES, "UTF-8") ?>:</strong> <?= htmlentities($favoriteLimit === null ? app_text("unlimited") : app_text("up_to_count", ["count" => number_format($favoriteLimit)]), ENT_QUOTES, "UTF-8") ?> (<?= htmlentities(app_text("coming_soon"), ENT_QUOTES, "UTF-8") ?>)</p>
         <p><strong><?= htmlentities(app_text("billing_interval"), ENT_QUOTES, "UTF-8") ?>:</strong> <?= htmlentities($billingIntervalLabel, ENT_QUOTES, "UTF-8") ?></p>
         <?php if ($subscriptionEndsAt !== false): ?>
             <p><strong><?= htmlentities(app_text("access_expires"), ENT_QUOTES, "UTF-8") ?>:</strong> <?= htmlentities(date("M j, Y g:i A T", $subscriptionEndsAt), ENT_QUOTES, "UTF-8") ?></p>
@@ -98,6 +99,7 @@ include "includes/header.php";
 </section>
 
 <section class="history-card dashboard-card dashboard-recent" data-local-history
+         data-currency-minor-units="<?= htmlentities(json_encode(currency_minor_units_map()), ENT_QUOTES, "UTF-8") ?>"
          data-history-owner-key="<?= htmlentities($historyOwnerKey, ENT_QUOTES, "UTF-8") ?>"
          data-locale="<?= htmlentities(app_locale(), ENT_QUOTES, "UTF-8") ?>"
          data-limit="8"

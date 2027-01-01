@@ -1,9 +1,72 @@
 <?php
 
-/** Conservative local fallback used if stored plan data is missing or unavailable. */
+/** Entitlement schema shared by database validation and plan presentation. */
+function subscription_entitlement_definitions()
+{
+    return [
+        "conversion_history" => ["type" => "unlimited", "plan_visible" => true, "planned" => false],
+        "favorite_currencies" => ["type" => "limit", "plan_visible" => true, "planned" => true],
+        "price_alerts" => ["type" => "limit", "plan_visible" => true, "planned" => true],
+        "historical_charts" => ["type" => "boolean", "plan_visible" => true, "planned" => false],
+        "advanced_statistics" => ["type" => "boolean", "plan_visible" => true, "planned" => true],
+        "crypto_access" => ["type" => "boolean", "plan_visible" => true, "planned" => true],
+        "gold_virtual_purchase" => ["type" => "boolean", "plan_visible" => true, "planned" => true],
+        "crypto_portfolio" => ["type" => "unallocated", "plan_visible" => false, "planned" => true],
+        "crypto_transaction_history" => ["type" => "unallocated", "plan_visible" => false, "planned" => true],
+        "gold_portfolio" => ["type" => "unallocated", "plan_visible" => false, "planned" => true],
+        "gold_transaction_history" => ["type" => "unallocated", "plan_visible" => false, "planned" => true],
+    ];
+}
+
+function subscription_normalize_entitlements($rows)
+{
+    if (!is_array($rows) || !$rows) {
+        return false;
+    }
+    $definitions = subscription_entitlement_definitions();
+    $entitlements = [];
+    foreach ($rows as $row) {
+        if (!is_array($row) || !is_string($row["feature_code"] ?? null)) {
+            return false;
+        }
+        $code = $row["feature_code"];
+        if (!isset($definitions[$code]) || $definitions[$code]["type"] === "unallocated"
+            || array_key_exists($code, $entitlements)) {
+            return false;
+        }
+        $enabled = $row["is_enabled"] ?? null;
+        if (!in_array($enabled, [0, 1, "0", "1", false, true], true)) {
+            return false;
+        }
+        $limit = $row["numeric_limit"] ?? null;
+        $type = $definitions[$code]["type"];
+        if ($type === "boolean" && $limit !== null) {
+            return false;
+        }
+        if ($type === "limit" && (!is_numeric($limit) || (int) $limit < 0 || (string) (int) $limit !== (string) $limit)) {
+            return false;
+        }
+        if ($type === "unlimited" && $limit !== null) {
+            return false;
+        }
+        $entitlements[$code] = [
+            "numeric_limit" => $limit === null ? null : (int) $limit,
+            "is_enabled" => (bool) $enabled,
+        ];
+    }
+    foreach ($definitions as $code => $definition) {
+        if ($definition["plan_visible"] && !array_key_exists($code, $entitlements)) {
+            return false;
+        }
+    }
+    return $entitlements;
+}
+
+/** Display-only fallback; never considered authoritative for paid access. */
 function free_subscription_fallback()
 {
     return [
+        "is_valid" => false,
         "plan_code" => "free",
         "name" => "Free",
         "price" => "0.00",
@@ -15,6 +78,7 @@ function free_subscription_fallback()
         "starts_at" => null,
         "ends_at" => null,
         "entitlements" => [
+            "conversion_history" => ["numeric_limit" => null, "is_enabled" => true],
             "favorite_currencies" => ["numeric_limit" => 3, "is_enabled" => true],
             "price_alerts" => ["numeric_limit" => 0, "is_enabled" => false],
             "historical_charts" => ["numeric_limit" => null, "is_enabled" => false],
@@ -46,24 +110,7 @@ function subscription_plan_entitlements($conn, $planCode)
         return false;
     }
 
-    $entitlements = [];
-    foreach ($rows as $row) {
-        $entitlements[$row["feature_code"]] = [
-            "numeric_limit" => $row["numeric_limit"] === null ? null : (int) $row["numeric_limit"],
-            "is_enabled" => (bool) $row["is_enabled"],
-        ];
-    }
-    foreach ([
-        "favorite_currencies",
-        "price_alerts",
-        "historical_charts",
-        "advanced_statistics",
-    ] as $requiredFeature) {
-        if (!array_key_exists($requiredFeature, $entitlements)) {
-            return false;
-        }
-    }
-    return $entitlements;
+    return subscription_normalize_entitlements($rows);
 }
 
 function subscription_plan_prices($conn, $planCode)
@@ -126,8 +173,29 @@ function subscription_annual_savings_percentage($monthlyPrice, $annualPrice)
 }
 
 /** Expired or invalid assignments safely resolve to Free without rewriting history. */
+function subscription_assignment_is_active($startsAt, $endsAt, $requiresExpiration, $nowTimestamp)
+{
+    $startTimestamp = is_string($startsAt) ? strtotime($startsAt) : false;
+    if ($startTimestamp === false || $startTimestamp > (int) $nowTimestamp) {
+        return false;
+    }
+    if (!(bool) $requiresExpiration) {
+        return $endsAt === null;
+    }
+    $endTimestamp = is_string($endsAt) ? strtotime($endsAt) : false;
+    return $endTimestamp !== false && $endTimestamp > (int) $nowTimestamp;
+}
+
 function subscription_for_user($conn, $userId)
 {
+    static $cache = [];
+    $userId = (int) $userId;
+    if (isset($cache[$userId])) {
+        return $cache[$userId];
+    }
+    if ($userId < 1) {
+        return free_subscription_fallback();
+    }
     $stmt = db_run(
         $conn,
         "SELECT p.plan_code, p.name, pp.price, pp.currency AS price_currency,
@@ -163,26 +231,35 @@ function subscription_for_user($conn, $userId)
             AND pp.billing_interval = COALESCE(a.billing_interval, 'monthly')
           WHERE u.id = ? AND p.is_active = 1",
         "i",
-        [(int) $userId]
+        [$userId]
     );
     if (!$stmt) {
-        return free_subscription_fallback();
+        return $cache[$userId] = free_subscription_fallback();
     }
     $plan = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
     mysqli_stmt_close($stmt);
     if (!$plan) {
-        return free_subscription_fallback();
+        return $cache[$userId] = free_subscription_fallback();
+    }
+    if (!subscription_assignment_is_active(
+        $plan["starts_at"],
+        $plan["ends_at"],
+        $plan["requires_expiration"],
+        time()
+    )) {
+        return $cache[$userId] = free_subscription_fallback();
     }
 
     $entitlements = subscription_plan_entitlements($conn, $plan["plan_code"]);
     if ($entitlements === false) {
-        return free_subscription_fallback();
+        return $cache[$userId] = free_subscription_fallback();
     }
     $plan["price_is_tentative"] = (bool) $plan["price_is_tentative"];
     $plan["requires_expiration"] = (bool) $plan["requires_expiration"];
     $plan["duration_days"] = $plan["duration_days"] === null ? null : (int) $plan["duration_days"];
+    $plan["is_valid"] = true;
     $plan["entitlements"] = $entitlements;
-    return $plan;
+    return $cache[$userId] = $plan;
 }
 
 function subscription_entitlement($subscription, $featureCode)
@@ -199,13 +276,53 @@ function subscription_feature_enabled($subscription, $featureCode)
 /** Future crypto trade endpoints must check this helper on the server. */
 function subscription_allows_crypto_trading($subscription)
 {
-    return subscription_feature_enabled($subscription, "crypto_access");
+    return ($subscription["is_valid"] ?? false) === true
+        && in_array($subscription["plan_code"] ?? "", ["pro", "premium"], true)
+        && subscription_feature_enabled($subscription, "crypto_access");
 }
 
 /** Future gold buy/sell endpoints must check this helper on the server. */
 function subscription_allows_gold_virtual_trading($subscription)
 {
-    return subscription_feature_enabled($subscription, "gold_virtual_purchase");
+    return ($subscription["is_valid"] ?? false) === true
+        && ($subscription["plan_code"] ?? "") === "premium"
+        && subscription_feature_enabled($subscription, "gold_virtual_purchase");
+}
+
+function subscription_allows_historical_charts($subscription)
+{
+    return ($subscription["is_valid"] ?? false) === true
+        && in_array($subscription["plan_code"] ?? "", ["pro", "premium"], true)
+        && subscription_feature_enabled($subscription, "historical_charts");
+}
+
+/** Runs protected history work only after a server-side user and plan check. */
+function subscription_historical_chart_request($user, $subscription, callable $fetch)
+{
+    if (!is_array($user) || (int) ($user["id"] ?? 0) < 1) {
+        return ["status" => 401, "data" => null];
+    }
+    if (!subscription_allows_historical_charts($subscription)) {
+        return ["status" => 403, "data" => null];
+    }
+    return ["status" => 200, "data" => $fetch()];
+}
+
+function subscription_plan_feature_codes()
+{
+    $codes = [];
+    foreach (subscription_entitlement_definitions() as $code => $definition) {
+        if ($definition["plan_visible"]) {
+            $codes[] = $code;
+        }
+    }
+    return $codes;
+}
+
+function subscription_feature_is_planned($featureCode)
+{
+    $definition = subscription_entitlement_definitions()[$featureCode] ?? null;
+    return is_array($definition) && $definition["planned"];
 }
 
 /** Null means unlimited; callers should separately check is_enabled for feature access. */
@@ -262,27 +379,27 @@ function subscription_feature_label($featureCode, $locale = "en")
     $labels = [
         "en" => [
             "favorite_currencies" => "Favorite currencies",
-            "price_alerts" => "Price alerts (future feature)",
-            "historical_charts" => "Historical charts (future feature)",
+            "price_alerts" => "Price alerts",
+            "historical_charts" => "Historical charts",
             "advanced_statistics" => "Advanced statistics",
-            "crypto_access" => "Virtual cryptocurrency trading (future)",
-            "crypto_portfolio" => "Cryptocurrency portfolio (future)",
-            "crypto_transaction_history" => "Cryptocurrency transaction history (future)",
-            "gold_virtual_purchase" => "Virtual gold trading (future)",
-            "gold_portfolio" => "Gold portfolio (future)",
-            "gold_transaction_history" => "Gold transaction history (future)",
+            "crypto_access" => "Virtual cryptocurrency trading",
+            "crypto_portfolio" => "Cryptocurrency portfolio (coming soon)",
+            "crypto_transaction_history" => "Cryptocurrency transaction history (coming soon)",
+            "gold_virtual_purchase" => "Virtual gold trading",
+            "gold_portfolio" => "Gold portfolio (coming soon)",
+            "gold_transaction_history" => "Gold transaction history (coming soon)",
         ],
         "ar" => [
             "favorite_currencies" => "العملات المفضلة",
-            "price_alerts" => "تنبيهات الأسعار (ميزة مستقبلية)",
+            "price_alerts" => "تنبيهات الأسعار",
             "historical_charts" => "الرسوم البيانية التاريخية",
             "advanced_statistics" => "إحصاءات متقدمة",
-            "crypto_access" => "تداول عملات رقمية افتراضي (مستقبلاً)",
-            "crypto_portfolio" => "محفظة عملات رقمية (مستقبلاً)",
-            "crypto_transaction_history" => "سجل معاملات العملات الرقمية (مستقبلاً)",
-            "gold_virtual_purchase" => "تداول ذهب افتراضي (مستقبلاً)",
-            "gold_portfolio" => "محفظة ذهب (مستقبلاً)",
-            "gold_transaction_history" => "سجل معاملات الذهب (مستقبلاً)",
+            "crypto_access" => "تداول عملات رقمية افتراضي",
+            "crypto_portfolio" => "محفظة عملات رقمية (قريباً)",
+            "crypto_transaction_history" => "سجل معاملات العملات الرقمية (قريباً)",
+            "gold_virtual_purchase" => "تداول ذهب افتراضي",
+            "gold_portfolio" => "محفظة ذهب (قريباً)",
+            "gold_transaction_history" => "سجل معاملات الذهب (قريباً)",
         ],
     ];
     return $labels[$locale][$featureCode] ?? ($locale === "ar" ? "ميزة" : "Feature");

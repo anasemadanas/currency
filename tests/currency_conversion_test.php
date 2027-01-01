@@ -9,6 +9,9 @@ foreach ($cases as [$amount, $from, $to, $rate, $expected]) {
     if (($result["ok"] ?? false) && abs($result["result"]["converted"] - $expected) < 1e-9) $passed++;
     else { $failed++; fwrite(STDERR, "FAIL: $amount $from to $to\n"); }
 }
+$identity = perform_currency_conversion("1.234", "JOD", "JOD");
+if (($identity["ok"] ?? false) && $identity["result"]["converted"] === 1.234) $passed++;
+else { $failed++; fwrite(STDERR, "FAIL: identity conversion should not need an exchange-rate request\n"); }
 foreach ([0, -1, INF, NAN, "bad"] as $rate) {
     $result = calculate_conversion_with_quote("1", "USD", "EUR", ["rate" => $rate]);
     if (!$result["ok"]) $passed++; else { $failed++; fwrite(STDERR, "FAIL: invalid rate accepted\n"); }

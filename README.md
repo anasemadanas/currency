@@ -37,8 +37,13 @@ migrations, in this order:
    corrects the start date of affected initial Free assignments from step 3.
 5. `migrations/20261127_subscription_tiers_usd.sql` adds Premium, USD monthly
    and annual pricing, assignment billing intervals, and expiry support.
+6. `migrations/20270101_subscription_entitlement_consistency.sql` aligns
+   subscription entitlements with the approved matrix. It is a repeatable
+   upsert and must run only after step 5. Review it and apply it only to the
+   intended local or staging database; do not run it against production without
+   an approved deployment window and backup.
 
-For a new database, run `setup.sql` first, then apply steps 3 through 5. The
+For a new database, run `setup.sql` first, then apply steps 3 through 6. The
 fresh schema already includes the email-verification and preferred-currency
 columns from steps 1 and 2. For an existing database, never run `setup.sql`;
 apply only the migrations that are not already present.
@@ -111,6 +116,39 @@ applied, run this once from the project directory:
 Get-Content .\migrations\20261127_subscription_tiers_usd.sql | C:\xampp\mysql\bin\mysql.exe -u root smart_currency
 ```
 
+After verifying steps 3–5 and the intended database, apply step 6 to a local or
+staging database with:
+
+```powershell
+Get-Content .\migrations\20270101_subscription_entitlement_consistency.sql | C:\xampp\mysql\bin\mysql.exe -u root smart_currency
+```
+
+The migration upserts only entitlement rows. Verify the three plan matrices
+and unchanged prices before promoting the code and migration through the
+normal reviewed release process. Do not execute it against production as part
+of this recovery task.
+
+## Safe release sequence
+
+1. Confirm the target database and take a restorable database backup.
+2. Apply the outstanding migrations in documented order, including
+   `20270101_subscription_entitlement_consistency.sql`. The deployment workflow
+   intentionally excludes SQL files, so apply migrations through the approved
+   database process before deploying the matching application code.
+3. Verify plan prices, durations, entitlement rows, and existing assignments.
+4. Review the deployment dry-run/change list and confirm `/htdocs/` is the
+   intended destination. Keep `dangerous-clean-slate` disabled.
+5. Deploy the reviewed code and run local or staging smoke checks for login,
+   conversion, public market pages, and Pro/Premium chart access.
+6. If the smoke checks fail, restore the prior application files and restore
+   the database backup when the failure involves schema or entitlement data.
+
+The FTP action defaults to unencrypted FTP. Its current workflow does not set
+`protocol: ftps`, and the hosting account's FTPS support has not been verified.
+Do not release over this transport until the hosting provider confirms an
+encrypted FTPS endpoint and port; then configure and verify FTPS in a reviewed
+change. Never use a production connection for this check during recovery.
+
 ## Run
 
 From this folder:
@@ -120,8 +158,9 @@ C:\xampp\php\php.exe -S localhost:8000
 ```
 
 Open http://localhost:8000. The converter, gold prices, and cryptocurrency
-prices are public. Guests have a separate local history; signed-in users see
-only history keyed to their account in IndexedDB on this browser/device.
+prices are public. Historical charts require an active Pro or Premium plan.
+Guests have a separate local history; signed-in users see only history keyed to
+their account in IndexedDB on this browser/device.
 Guest history is never merged into an account. Local history does not
 synchronize between devices and can be lost if browser data is cleared.
 
@@ -169,8 +208,8 @@ where appropriate and never print action tokens.
 | `forgot.php` | everyone   | Request password reset instructions by email     |
 | `reset.php`  | everyone   | Set a new password from an emailed reset link     |
 | `index.php`  | everyone   | Public converter and recent local history for the current visitor |
-| `gold.php`   | everyone   | Public gold reference prices, history chart, and calculator |
-| `crypto.php` | everyone  | Public cryptocurrency prices and calculator |
+| `gold.php`   | everyone   | Public gold reference prices and calculator; Pro/Premium history chart |
+| `crypto.php` | everyone  | Public cryptocurrency prices and calculator; Pro/Premium history chart |
 | `market.php` | everyone  | Compatibility redirect to the gold page |
 | `dashboard.php` | logged in | Account details, subscription, and local conversion history |
 | `logs.php`   | logged in  | Full local conversion history for the signed-in account |
@@ -179,18 +218,21 @@ where appropriate and never print action tokens.
 
 ## Notes
 
-- Rates are cached on the server until the provider's stated next update (with
-  a bounded fallback if that timestamp is missing). If the provider is
-  unavailable, a cached quote up to 24 hours old may be used with a stale-data
-  warning.
+- Exchange rates are cached by base currency through the provider's stated
+  next-update timestamp. Repeated conversions using that base reuse the cached
+  complete rate table; identity conversions make no provider request. If the
+  provider is unavailable, a cached quote up to 24 hours old may be used with a
+  stale-data warning. A missing next-update timestamp uses a one-hour fallback.
 - New conversion history is saved only in browser IndexedDB and is scoped to
   either the guest visitor or the signed-in account on that browser. It is not
   uploaded, merged across identities, or synchronized. Existing MySQL
   `conversions` rows are legacy records; the application leaves them untouched
   and does not add new conversion rows.
-- Gold and cryptocurrency prices, available charts, and calculators are
-  public reference data on separate pages; they do not require an account or
-  subscription and do not execute trades.
+- Subscription does not impose a conversion-history cap. Local browser storage
+  capacity still applies; history is not uploaded for entitlement enforcement.
+- Gold and cryptocurrency current prices and calculators are public reference
+  data. Historical charts require an active Pro or Premium subscription.
+  These pages do not execute trades.
 - Gold spot prices and up to five years of daily closing data come from the
   keyless [XAUS Gold Data API](https://xaus.com/api/). The page offers 7-, 30-,
   90-, and 365-day chart ranges and only plots provider-returned observations.
@@ -208,8 +250,9 @@ where appropriate and never print action tokens.
   General Syndicate of Jewellery Shop Owners bulletin. The feed is licensed
   CC BY 4.0 and requires a visible "Source: GoldPrice JO" link. Local prices
   exclude workmanship; provider estimates are explicitly labelled and are not
-  presented as an issued bulletin. Responses are cached for five minutes and
-  the app enforces the provider's one-request-per-minute limit.
+  presented as an issued bulletin. Responses are cached for five minutes. A
+  local one-request-per-minute throttle is applied, but does not account for
+  other applications sharing the provider IP.
   Rashadi 100 Kurush reference specifications use [Numista](https://en.numista.com/34989);
   English sovereign specifications use [The Royal Mint](https://www.royalmint.com/sovereign/all/1887-Victoria-Gold-Sovereign/).
   Coin values are calculated spot-metal values in the selected display currency,
@@ -217,13 +260,17 @@ where appropriate and never print action tokens.
 - The cryptocurrency page uses CoinGecko's keyless markets and historical
   endpoints. It displays the API's available top 100 USD markets with local
   search, sorting, and pagination; historical requests are made only when a
-  chart is requested. The application allows at most four CoinGecko requests
-  per minute, below the provider's documented shared, variable keyless limit of
-  about five requests per minute. CoinGecko requires attribution
+  chart is requested. Market responses are cached for five minutes. Chart
+  responses are cached for five minutes (1-day), one hour (7/30/90-day), or six
+  hours (365-day) intervals. The application allows at most four CoinGecko
+  requests per minute locally; the provider's keyless limit is shared and
+  variable across users on the same IP, so the local throttle cannot guarantee
+  the provider quota. CoinGecko requires attribution
   ([API documentation](https://docs.coingecko.com/docs/keyless-public-api)).
-  Market responses are cached for five minutes and real cached values may be
-  served for up to one hour during provider errors; otherwise unavailable data
-  is reported rather than fabricated.
+  Real cached values may be served for up to one hour during provider errors;
+  otherwise unavailable data is reported rather than fabricated. Gold daily
+  history is cached for six hours, matching the provider's own history cache;
+  it may use real stale data for up to one additional hour.
 - Password reset links expire after 30 minutes; only a SHA-256 token hash is
   stored. Delivery uses PHP's configured `mail()` transport.
 - Registration verification tokens are also stored as SHA-256 hashes, expire
@@ -231,6 +278,9 @@ where appropriate and never print action tokens.
 - Login and reset requests are throttled using lock-protected files in the
   system temporary directory. Ensure the PHP process can write there and that
   the temporary directory is private to the application user in production.
+- Market and rate caches also use the system temporary directory. Ensure it is
+  writable and isolated to the application user; file replacement uses locks
+  and bounded cache files, while actual permissions follow the host OS ACLs.
 - All SQL with user input uses prepared statements (procedural mysqli).
 - All output is escaped with `htmlentities()`; every form has a CSRF token.
 - Code layout: pages handle the request and render; account SQL lives in

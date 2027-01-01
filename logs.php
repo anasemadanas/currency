@@ -2,6 +2,7 @@
 require_once "includes/auth.php";
 require_login();
 require_once "includes/i18n.php";
+require_once "includes/currency_metadata.php";
 
 $userId = (int) current_user()["id"];
 $historyOwnerKey = "account:" . $userId;
@@ -15,6 +16,7 @@ include "includes/header.php";
 </section>
 
 <section class="history-card" data-local-history
+         data-currency-minor-units="<?= htmlentities(json_encode(currency_minor_units_map()), ENT_QUOTES, "UTF-8") ?>"
          data-history-owner-key="<?= htmlentities($historyOwnerKey, ENT_QUOTES, "UTF-8") ?>"
          data-locale="<?= htmlentities(app_locale(), ENT_QUOTES, "UTF-8") ?>"
          data-allow-delete="true"

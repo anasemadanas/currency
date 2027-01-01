@@ -3,6 +3,13 @@ require_once __DIR__ . "/rates.php";
 
 const MARKET_DATA_FRESH_SECONDS = 300;
 const MARKET_DATA_MAX_STALE_SECONDS = 3600;
+const MARKET_DATA_GOLD_HISTORY_FRESH_SECONDS = 21600;
+const MARKET_DATA_CRYPTO_HISTORY_SHORT_SECONDS = 300;
+const MARKET_DATA_CRYPTO_HISTORY_MEDIUM_SECONDS = 3600;
+const MARKET_DATA_CRYPTO_HISTORY_LONG_SECONDS = 21600;
+const MARKET_DATA_CACHE_MAX_AGE_SECONDS = 604800;
+const MARKET_DATA_CACHE_MAX_BYTES = 67108864;
+const MARKET_DATA_CACHE_MAX_FILES = 512;
 const COINGECKO_MAX_REQUESTS_PER_MINUTE = 4;
 const GOLDPRICEJO_MAX_REQUESTS_PER_MINUTE = 1;
 const GOLD_TROY_OUNCE_GRAMS = 31.1034768;
@@ -26,53 +33,109 @@ function market_format_usd($value)
     return "$" . $formatted;
 }
 
-function market_data_cache_path($key)
+function market_data_cache_path($key, $cacheDirectory = null)
 {
-    return rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR
+    $directory = is_string($cacheDirectory) && $cacheDirectory !== "" ? $cacheDirectory : sys_get_temp_dir();
+    return rtrim($directory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR
         . "smart-currency-market-" . $key . ".json";
 }
 
-function market_data_read_cache($key, $validator)
+function market_data_read_cache($key, $validator, $cacheDirectory = null, $now = null)
 {
-    $path = market_data_cache_path($key);
-    if (!is_file($path)) {
-        return null;
+    $path = market_data_cache_path($key, $cacheDirectory);
+    $now = $now === null ? time() : (int) $now;
+    foreach ([$path, $path . ".bak"] as $candidate) {
+        if (!is_file($candidate) || (@filesize($candidate) ?: 0) > 4194304) {
+            continue;
+        }
+        $contents = @file_get_contents($candidate);
+        $cache = $contents === false ? null : json_decode($contents, true);
+        $fetchedAt = $cache["fetched_at"] ?? null;
+        if (!is_array($cache) || !is_numeric($fetchedAt) || (float) $fetchedAt < 1
+            || (float) $fetchedAt > $now || !is_array($cache["data"] ?? null)
+            || !$validator($cache["data"])) {
+            continue;
+        }
+        return $cache;
     }
-
-    $contents = @file_get_contents($path);
-    $cache = $contents === false ? null : json_decode($contents, true);
-    if (!is_array($cache) || !is_numeric($cache["fetched_at"] ?? null)
-        || !is_array($cache["data"] ?? null) || !$validator($cache["data"])) {
-        return null;
-    }
-    return $cache;
+    return null;
 }
 
-function market_data_write_cache($key, $data)
+function market_data_write_cache($key, $data, $cacheDirectory = null, $now = null)
 {
-    $path = market_data_cache_path($key);
+    $path = market_data_cache_path($key, $cacheDirectory);
     $temporary = $path . "." . bin2hex(random_bytes(6)) . ".tmp";
-    $payload = json_encode(["fetched_at" => time(), "data" => $data]);
-    if ($payload === false) {
+    $payload = json_encode(["fetched_at" => $now === null ? time() : (int) $now, "data" => $data]);
+    if ($payload === false || strlen($payload) > PROVIDER_RESPONSE_MAX_BYTES) {
         return;
     }
 
     $written = @file_put_contents($temporary, $payload, LOCK_EX);
-    if ($written === false) {
+    if ($written === false || $written !== strlen($payload)) {
+        @unlink($temporary);
         return;
     }
     @chmod($temporary, 0600);
-    if (!@rename($temporary, $path)) {
-        @unlink($path);
-        if (!@rename($temporary, $path)) {
-            @unlink($temporary);
+    $replaced = replace_cache_file($temporary, $path);
+    if ($replaced) {
+        market_data_prune_cache($cacheDirectory, $now);
+    }
+    return $replaced;
+}
+
+function market_data_prune_cache($cacheDirectory = null, $now = null)
+{
+    $directory = is_string($cacheDirectory) && $cacheDirectory !== "" ? $cacheDirectory : sys_get_temp_dir();
+    $now = $now === null ? time() : (int) $now;
+    $paths = glob(rtrim($directory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . "smart-currency-market-*.json*") ?: [];
+    $entries = [];
+    foreach ($paths as $path) {
+        if (!preg_match('/\.json(?:\.bak)?$/D', $path) || !is_file($path)) {
+            continue;
         }
+        $modifiedAt = @filemtime($path);
+        $size = @filesize($path);
+        if ($modifiedAt === false || $size === false) {
+            continue;
+        }
+        if ($now >= $modifiedAt && $now - $modifiedAt > MARKET_DATA_CACHE_MAX_AGE_SECONDS) {
+            @unlink($path);
+            continue;
+        }
+        $entries[] = ["path" => $path, "size" => $size, "modified_at" => $modifiedAt];
+    }
+    usort($entries, static function ($left, $right) {
+        return $left["modified_at"] <=> $right["modified_at"];
+    });
+    $totalBytes = array_sum(array_column($entries, "size"));
+    $remainingAttempts = count($entries);
+    while ($remainingAttempts > 0
+        && (count($entries) > MARKET_DATA_CACHE_MAX_FILES || $totalBytes > MARKET_DATA_CACHE_MAX_BYTES)) {
+        $remainingAttempts--;
+        $entry = array_shift($entries);
+        if ($entry === null) {
+            break;
+        }
+        $lockPath = preg_replace('/\.bak$/D', "", $entry["path"]);
+        $lock = cache_refresh_lock($lockPath);
+        if ($lock === false) {
+            $entries[] = $entry;
+            continue;
+        }
+        if (@unlink($entry["path"])) {
+            $totalBytes -= $entry["size"];
+        }
+        cache_refresh_unlock($lock);
     }
 }
 
-function market_data_request_permitted($url)
+function market_data_request_permitted($url, $cacheDirectory = null, $now = null)
 {
     $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+    $now = $now === null ? time() : (int) $now;
+    if (provider_cooldown_active($url, $cacheDirectory, $now)) {
+        return false;
+    }
     $requestPolicies = [
         "api.coingecko.com" => [
             "cache_key" => "coingecko-request-window",
@@ -88,7 +151,7 @@ function market_data_request_permitted($url)
     }
 
     $policy = $requestPolicies[$host];
-    $path = market_data_cache_path($policy["cache_key"]) . ".lock";
+    $path = market_data_cache_path($policy["cache_key"], $cacheDirectory) . ".lock";
     $handle = @fopen($path, "c+");
     if ($handle === false) {
         return false;
@@ -99,12 +162,12 @@ function market_data_request_permitted($url)
     }
 
     rewind($handle);
-    $contents = stream_get_contents($handle);
+    $stats = fstat($handle);
+    $contents = is_array($stats) && ($stats["size"] ?? 0) <= 8192 ? stream_get_contents($handle) : false;
     $stored = is_string($contents) ? json_decode($contents, true) : null;
     $timestamps = is_array($stored) && is_array($stored["timestamps"] ?? null)
         ? $stored["timestamps"]
         : [];
-    $now = time();
     $recent = array_values(array_filter($timestamps, static function ($timestamp) use ($now) {
         return is_numeric($timestamp) && (int) $timestamp > $now - 60;
     }));
@@ -124,31 +187,71 @@ function market_data_request_permitted($url)
     return $permitted;
 }
 
-function market_data_cached_json($key, $url, $validator)
+function market_data_cached_json($key, $url, $validator, $options = [])
 {
-    $cache = market_data_read_cache($key, $validator);
-    $now = time();
-    if ($cache && $now - (int) $cache["fetched_at"] <= MARKET_DATA_FRESH_SECONDS) {
-        return ["data" => $cache["data"], "stale" => false];
+    $cacheDirectory = $options["cache_directory"] ?? null;
+    $now = isset($options["now"]) ? (int) $options["now"] : time();
+    $freshSeconds = isset($options["fresh_seconds"])
+        ? max(0, min(86400, (int) $options["fresh_seconds"])) : MARKET_DATA_FRESH_SECONDS;
+    $maxStaleSeconds = isset($options["max_stale_seconds"])
+        ? max(0, min(604800, (int) $options["max_stale_seconds"])) : MARKET_DATA_MAX_STALE_SECONDS;
+    $fetcher = is_callable($options["fetcher"] ?? null) ? $options["fetcher"] : "fetch_rate_response";
+    $requestPermitted = is_callable($options["request_permitted"] ?? null)
+        ? $options["request_permitted"] : "market_data_request_permitted";
+    $cache = market_data_read_cache($key, $validator, $cacheDirectory, $now);
+    if ($cache && $now - (int) $cache["fetched_at"] <= $freshSeconds) {
+        return ["data" => $cache["data"], "stale" => false, "error" => null];
     }
 
-    [$body] = market_data_request_permitted($url)
-        ? fetch_rate_response($url)
-        : [null, "Provider request limit reached."];
-    $data = $body === null ? null : json_decode($body, true);
-    if (is_array($data) && $validator($data)) {
-        market_data_write_cache($key, $data);
-        return ["data" => $data, "stale" => false];
+    $lock = cache_refresh_lock(market_data_cache_path($key, $cacheDirectory));
+    if ($lock === false) {
+        if ($cache && $now >= (int) $cache["fetched_at"]
+            && $now - (int) $cache["fetched_at"] <= $maxStaleSeconds) {
+            return ["data" => $cache["data"], "stale" => true, "error" => "refresh_in_progress"];
+        }
+        return ["data" => null, "stale" => true, "error" => "refresh_in_progress"];
     }
 
-    if ($cache && $now >= (int) $cache["fetched_at"]
-        && $now - (int) $cache["fetched_at"] <= MARKET_DATA_MAX_STALE_SECONDS) {
-        return ["data" => $cache["data"], "stale" => true];
+    try {
+        $cache = market_data_read_cache($key, $validator, $cacheDirectory, $now);
+        if ($cache && $now - (int) $cache["fetched_at"] <= $freshSeconds) {
+            return ["data" => $cache["data"], "stale" => false, "error" => null];
+        }
+
+        if (!$requestPermitted($url, $cacheDirectory, $now)) {
+            if ($cache && $now >= (int) $cache["fetched_at"]
+                && $now - (int) $cache["fetched_at"] <= $maxStaleSeconds) {
+                return ["data" => $cache["data"], "stale" => true, "error" => "rate_limited"];
+            }
+            return ["data" => null, "stale" => true, "error" => "rate_limited"];
+        }
+
+        [$body, $warning, $httpStatus, $retryAfter] = $fetcher($url);
+        $data = $body === null ? null : json_decode($body, true);
+        if ($httpStatus >= 200 && $httpStatus < 300 && is_array($data) && $validator($data)) {
+            market_data_write_cache($key, $data, $cacheDirectory, $now);
+            return ["data" => $data, "stale" => false, "error" => null];
+        }
+
+        $error = $httpStatus === 429 ? "rate_limited"
+            : ($httpStatus >= 500 ? "provider_unavailable"
+                : ($body === null
+                    ? (stripos($warning, "size limit") !== false ? "response_too_large" : "connection_or_timeout")
+                    : "invalid_response"));
+        if ($httpStatus === 429) {
+            provider_record_rate_limit($url, $retryAfter, $cacheDirectory, $now);
+        }
+        if ($cache && $now >= (int) $cache["fetched_at"]
+            && $now - (int) $cache["fetched_at"] <= $maxStaleSeconds) {
+            return ["data" => $cache["data"], "stale" => true, "error" => $error];
+        }
+        return ["data" => null, "stale" => true, "error" => $error];
+    } finally {
+        cache_refresh_unlock($lock);
     }
-    return ["data" => null, "stale" => true];
 }
 
-function market_gold_data()
+function market_gold_data($includeHistory = true)
 {
     $spot = market_data_cached_json(
         "gold-spot",
@@ -162,23 +265,26 @@ function market_gold_data()
         }
     );
 
-    $history = market_data_cached_json(
-        "gold-history-5y",
-        "https://xaus.com/api/v1/history",
-        static function ($data) {
-            if (!is_array($data["points"] ?? null) || !array_is_list($data["points"])) {
-                return false;
-            }
-            foreach ($data["points"] as $point) {
-                if (!is_array($point) || !is_string($point["d"] ?? null)
-                    || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $point["d"])
-                    || !market_data_is_positive_number($point["c"] ?? null)) {
+    $history = $includeHistory
+        ? market_data_cached_json(
+            "gold-history-5y",
+            "https://xaus.com/api/v1/history",
+            static function ($data) {
+                if (!is_array($data["points"] ?? null) || !array_is_list($data["points"])) {
                     return false;
                 }
-            }
-            return true;
-        }
-    );
+                foreach ($data["points"] as $point) {
+                    if (!is_array($point) || !is_string($point["d"] ?? null)
+                        || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $point["d"])
+                        || !market_data_is_positive_number($point["c"] ?? null)) {
+                        return false;
+                    }
+                }
+                return true;
+            },
+            ["fresh_seconds" => MARKET_DATA_GOLD_HISTORY_FRESH_SECONDS]
+        )
+        : ["data" => null, "stale" => false];
 
     $spotData = $spot["data"];
     $historyData = $history["data"];
@@ -372,6 +478,8 @@ function market_crypto_history($coinId, $days)
     }
 
     $days = (string) $days;
+    $freshSeconds = $days === "1" ? MARKET_DATA_CRYPTO_HISTORY_SHORT_SECONDS
+        : ($days === "365" ? MARKET_DATA_CRYPTO_HISTORY_LONG_SECONDS : MARKET_DATA_CRYPTO_HISTORY_MEDIUM_SECONDS);
     $cacheKey = "coingecko-history-" . substr(hash("sha256", $coinId), 0, 20) . "-" . $days;
     $result = market_data_cached_json(
         $cacheKey,
@@ -390,7 +498,8 @@ function market_crypto_history($coinId, $days)
                 }
             }
             return true;
-        }
+        },
+        ["fresh_seconds" => $freshSeconds]
     );
 
     if (!is_array($result["data"])) {

@@ -5,6 +5,25 @@ const fromCurrency = document.getElementById("fromCurrency");
 const toCurrency = document.getElementById("toCurrency");
 
 const converterForm = document.querySelector(".converter-inputs");
+const amountInput = document.getElementById("amount");
+const currencyMinorUnits = converterForm ? JSON.parse(converterForm.dataset.currencyMinorUnits || "{}") : {};
+function currencyDigits(code) {
+    return Number.isInteger(currencyMinorUnits[code]) ? currencyMinorUnits[code] : null;
+}
+function updateAmountStep() {
+    if (!amountInput || !fromCurrency) return;
+    const digits = currencyDigits(fromCurrency.value);
+    if (digits === null) return;
+    amountInput.step = digits === 0 ? "1" : "0." + "0".repeat(digits - 1) + "1";
+    amountInput.min = amountInput.step;
+}
+function formatMoney(value, code, locale) {
+    const digits = currencyDigits(code);
+    return new Intl.NumberFormat(locale, {
+        minimumFractionDigits: digits === null ? 0 : digits,
+        maximumFractionDigits: digits === null ? 6 : digits
+    }).format(Number(value)) + " " + code;
+}
 if (converterForm) {
     converterForm.addEventListener("submit", async function (event) {
         event.preventDefault();
@@ -39,14 +58,13 @@ if (converterForm) {
 
             const converted = payload.result;
             const locale = converterForm.dataset.locale === "ar" ? "ar" : "en";
-            const amountFormat = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
             document.getElementById("resultOriginal").textContent =
-                amountFormat.format(converted.amount) + " " + converted.from;
+                formatMoney(converted.amount, converted.from, locale);
             document.getElementById("resultConverted").textContent =
-                amountFormat.format(converted.converted) + " " + converted.to;
+                formatMoney(converted.converted, converted.to, locale);
             document.getElementById("resultRate").textContent =
                 converterForm.dataset.rateLabel + ": 1 " + converted.from + " = "
-                + new Intl.NumberFormat(locale, { maximumFractionDigits: 4 }).format(converted.rate)
+                + new Intl.NumberFormat(locale, { maximumSignificantDigits: 12 }).format(converted.rate)
                 + " " + converted.to;
             document.getElementById("resultUpdated").textContent = converted.updated_at === null
                 ? converterForm.dataset.timeUnavailable
@@ -71,6 +89,7 @@ if (converterForm) {
         }
     });
 }
+updateAmountStep();
 
 function updateFlag(select) {
     const flag = select.selectedOptions[0].dataset.flag;
@@ -83,8 +102,9 @@ if (swapButton && fromCurrency && toCurrency) {
         [fromCurrency.value, toCurrency.value] = [toCurrency.value, fromCurrency.value];
         updateFlag(fromCurrency);
         updateFlag(toCurrency);
+        updateAmountStep();
     });
-    fromCurrency.addEventListener("change", function () { updateFlag(fromCurrency); });
+    fromCurrency.addEventListener("change", function () { updateFlag(fromCurrency); updateAmountStep(); });
     toCurrency.addEventListener("change", function () { updateFlag(toCurrency); });
 }
 

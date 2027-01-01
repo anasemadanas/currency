@@ -178,6 +178,7 @@
         const empty = container.querySelector("[data-history-empty]");
         const table = container.querySelector("[data-history-table]");
         const limit = Number(container.dataset.limit || 0);
+        const currencyMinorUnits = JSON.parse(container.dataset.currencyMinorUnits || "{}");
         const visibleRecords = limit > 0 ? records.slice(0, limit) : records;
         body.replaceChildren();
 
@@ -185,8 +186,8 @@
             const row = document.createElement("tr");
             textCell(row, record.fromCurrency);
             textCell(row, record.toCurrency);
-            textCell(row, formatAmount(record.amount, record.fromCurrency, container.dataset.locale));
-            textCell(row, formatAmount(record.convertedAmount, record.toCurrency, container.dataset.locale), "success-text");
+            textCell(row, formatAmount(record.amount, record.fromCurrency, container.dataset.locale, currencyMinorUnits));
+            textCell(row, formatAmount(record.convertedAmount, record.toCurrency, container.dataset.locale, currencyMinorUnits), "success-text");
             textCell(row, "1 " + record.fromCurrency + " = "
                 + formatNumber(record.exchangeRate, container.dataset.locale)
                 + " " + record.toCurrency);
@@ -245,11 +246,13 @@
         }).format(Number(value));
     }
 
-    function formatAmount(value, currency, locale) {
+    function formatAmount(value, currency, locale, currencyMinorUnits) {
+        const digits = Number.isInteger(currencyMinorUnits[currency]) ? currencyMinorUnits[currency] : 2;
         return new Intl.NumberFormat(locale === "ar" ? "ar" : "en", {
             style: "currency",
             currency: currency,
-            maximumFractionDigits: 2
+            minimumFractionDigits: digits,
+            maximumFractionDigits: digits
         }).format(Number(value));
     }
 

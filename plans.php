@@ -7,18 +7,7 @@ require_once "includes/i18n.php";
 $plans = active_subscription_plans($conn);
 $user = current_user();
 $currentPlan = $user ? subscription_for_user($conn, (int) $user["id"]) : null;
-$featureCodes = [
-    "favorite_currencies",
-    "price_alerts",
-    "historical_charts",
-    "advanced_statistics",
-    "crypto_access",
-    "crypto_portfolio",
-    "crypto_transaction_history",
-    "gold_virtual_purchase",
-    "gold_portfolio",
-    "gold_transaction_history",
-];
+$featureCodes = subscription_plan_feature_codes();
 
 $page_title = app_text("plans_title");
 include "includes/header.php";
@@ -101,12 +90,19 @@ include "includes/header.php";
                             echo '<li class="plans-feature-group"><strong>' . htmlentities(app_text("premium_features"), ENT_QUOTES, "UTF-8") . '</strong></li>';
                         }
                         $entitlement = $plan["entitlements"][$featureCode] ?? null;
-                        if ($entitlement === null || !$entitlement["is_enabled"]) {
+                        if ($entitlement === null) {
                             $value = app_text("not_included");
+                        } elseif ($featureCode === "conversion_history") {
+                            $value = app_text("unlimited");
                         } elseif (in_array($featureCode, ["favorite_currencies", "price_alerts"], true)) {
                             $value = app_text("up_to_count", ["count" => number_format((int) $entitlement["numeric_limit"])]);
+                        } elseif (!$entitlement["is_enabled"]) {
+                            $value = app_text("not_included");
                         } else {
                             $value = app_text("included");
+                        }
+                        if (subscription_feature_is_planned($featureCode)) {
+                            $value = app_text("coming_soon") . " — " . $value;
                         }
                         ?>
                         <li>
@@ -125,6 +121,7 @@ include "includes/header.php";
             </article>
         <?php endforeach; ?>
     </section>
+    <p class="plans-plan-note"><?= htmlentities(app_text("unallocated_planned_features_note"), ENT_QUOTES, "UTF-8") ?></p>
 <?php endif; ?>
 
 <script src="assets/script.js"></script>

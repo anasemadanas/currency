@@ -4,3 +4,6 @@ config.local.php
 .env.*
 .agent/
 migrations/
+!migrations/
+migrations/*
+!migrations/20270101_subscription_entitlement_consistency.sql
