@@ -83,12 +83,12 @@ include "includes/header.php";
             </div>
             <div class="input-group amount-group">
                 <label for="password"><?= htmlentities(app_text("password_minimum"), ENT_QUOTES, "UTF-8") ?></label>
-                <input type="password" id="password" name="password" minlength="12" maxlength="1024"
+                <input type="password" id="password" name="password" minlength="12" maxlength="72"
                        autocomplete="new-password" required>
             </div>
             <div class="input-group amount-group">
                 <label for="confirm"><?= htmlentities(app_text("confirm_password"), ENT_QUOTES, "UTF-8") ?></label>
-                <input type="password" id="confirm" name="confirm" minlength="12" maxlength="1024"
+                <input type="password" id="confirm" name="confirm" minlength="12" maxlength="72"
                        autocomplete="new-password" required>
             </div>
             <button type="submit" class="convert-button"><?= htmlentities(app_text("create_account"), ENT_QUOTES, "UTF-8") ?></button>

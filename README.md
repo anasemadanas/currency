@@ -141,10 +141,12 @@ $env:ADMIN_INITIAL_PASSWORD = [Net.NetworkCredential]::new("", $secure).Password
 Remove-Item Env:ADMIN_INITIAL_PASSWORD
 ```
 
-The initializer prompts for username and email and requires a password of at
-least 12 characters. If the command fails, correct the reported issue and run it
-again. Never rerun `setup.sql` against an existing database: it drops the app's
-tables and data.
+The initializer prompts for username and email and requires at least 12 Unicode
+characters, with a maximum of 72 UTF-8 bytes. The same policy applies to
+registration, administrator-created accounts, password reset, and password
+changes. If the command fails, correct the reported issue and run it again.
+Never rerun `setup.sql` against an existing database: it drops the app's tables
+and data.
 
 ## Password reset email
 

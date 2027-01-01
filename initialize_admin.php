@@ -27,8 +27,9 @@ try {
     fwrite(STDOUT, "Administrator email: ");
     $email = trim((string) fgets(STDIN));
     $password = getenv("ADMIN_INITIAL_PASSWORD");
-    if (!is_string($password) || strlen($password) < 12 || strlen($password) > 1024) {
-        fwrite(STDERR, "Set ADMIN_INITIAL_PASSWORD to a password between 12 and 1024 characters, then rerun.\n");
+    $passwordError = password_policy_error($password);
+    if ($passwordError !== null) {
+        fwrite(STDERR, $passwordError . "\n");
         exit(1);
     }
     if ($username === "" || strlen($username) > 50 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 128) {

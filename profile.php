@@ -151,12 +151,12 @@ include "includes/header.php";
         </div>
         <div class="input-group amount-group">
             <label for="newPassword"><?= htmlentities(app_text("new_password"), ENT_QUOTES, "UTF-8") ?></label>
-            <input type="password" id="newPassword" name="new_password" minlength="12" maxlength="1024"
+            <input type="password" id="newPassword" name="new_password" minlength="12" maxlength="72"
                    autocomplete="new-password" required>
         </div>
         <div class="input-group amount-group">
             <label for="confirmPassword"><?= htmlentities(app_text("confirm_password"), ENT_QUOTES, "UTF-8") ?></label>
-            <input type="password" id="confirmPassword" name="confirm_password" minlength="12" maxlength="1024"
+            <input type="password" id="confirmPassword" name="confirm_password" minlength="12" maxlength="72"
                    autocomplete="new-password" required>
         </div>
         <button type="submit" class="convert-button"><?= htmlentities(app_text("change_password_submit"), ENT_QUOTES, "UTF-8") ?></button>

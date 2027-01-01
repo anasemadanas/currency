@@ -21,8 +21,8 @@ if (isset($_POST["username"], $_POST["email"], $_POST["password"], $_POST["role"
         $error = app_text("admin_username_length_error");
     } elseif (!filter_var($form["email"], FILTER_VALIDATE_EMAIL) || strlen($form["email"]) > 128) {
         $error = app_text("admin_email_invalid_error");
-    } elseif (strlen($password) < 8) {
-        $error = app_text("admin_password_short_error");
+    } elseif (($passwordError = password_policy_error($password)) !== null) {
+        $error = app_validation_message($passwordError);
     } elseif (!in_array($form["role"], ["admin", "user"], true)) {
         $error = app_text("admin_role_invalid_error");
     } elseif (find_user_by_username($conn, $form["username"])) {
@@ -69,7 +69,7 @@ include "includes/header.php";
         </div>
         <div class="input-group amount-group">
             <label for="password"><?= htmlentities(app_text("admin_password_minimum"), ENT_QUOTES, "UTF-8") ?></label>
-            <input type="password" id="password" name="password" minlength="8" autocomplete="new-password" required>
+            <input type="password" id="password" name="password" minlength="12" maxlength="72" autocomplete="new-password" required>
         </div>
         <div class="input-group">
             <label for="role"><?= htmlentities(app_text("role"), ENT_QUOTES, "UTF-8") ?></label>

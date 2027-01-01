@@ -6,13 +6,20 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: byethost-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Generate Secure Configuration
         env:
@@ -58,20 +65,29 @@ jobs:
           PY
 
       - name: Deploy to ByetHost
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        uses: SamKirkland/FTP-Deploy-Action@8e83cea8672e3fbcbb9fdafff34debf6ae4c5f65 # v4.3.5
         with:
           server: ${{ secrets.FTP_SERVER }}
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
           server-dir: /htdocs/
           state-name: .ftp-deploy-php-state.json
-          dangerous-clean-slate: true
-          log-level: verbose
+          dangerous-clean-slate: false
+          log-level: standard
           exclude: |
             **/.git*
             **/.git*/**
+            **/.github/**
+            **/.agent/**
             **/node_modules/**
-            **/.env*
+            **/.env
+            **/.env.*
             **/config.local.php
+            **/config.example.php
             **/*.sql
+            **/*.md
+            **/tests/**
+            **/test/**
+            **/*.log
+            **/*.bak
             **/tatus --short

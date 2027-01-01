@@ -18,14 +18,13 @@ if ($isPost && is_string($_POST["password"] ?? null) && is_string($_POST["confir
     csrf_check();
     $ipAllowed = rate_limit_consume("reset-submit-ip", request_ip_key(), 20, 3600);
     $tokenAllowed = rate_limit_consume("reset-submit-token", hash("sha256", $token), 10, 3600);
+    $passwordError = password_validation_error($_POST["password"], $_POST["confirm"]);
     if (!$ipAllowed || !$tokenAllowed) {
         $error = app_text("reset_attempts_error");
     } elseif (!$found) {
         $error = app_text("reset_invalid_error");
-    } elseif (strlen($_POST["password"]) < 8 || strlen($_POST["password"]) > 1024) {
-        $error = app_text("reset_password_length_error");
-    } elseif ($_POST["password"] !== $_POST["confirm"]) {
-        $error = app_text("reset_password_mismatch_error");
+    } elseif ($passwordError !== null) {
+        $error = app_validation_message($passwordError);
     } elseif (update_password($conn, $found["id"], $_POST["password"])) {
         $done = true;
         logout_user();
@@ -57,11 +56,11 @@ include "includes/header.php";
             <input type="hidden" name="token" id="resetToken" value="<?= htmlentities($token) ?>">
             <div class="input-group amount-group">
                 <label for="password"><?= htmlentities(app_text("reset_new_password"), ENT_QUOTES, "UTF-8") ?></label>
-                <input type="password" id="password" name="password" minlength="8" maxlength="1024" autocomplete="new-password" required>
+                <input type="password" id="password" name="password" minlength="12" maxlength="72" autocomplete="new-password" required>
             </div>
             <div class="input-group amount-group">
                 <label for="confirm"><?= htmlentities(app_text("reset_confirm_password"), ENT_QUOTES, "UTF-8") ?></label>
-                <input type="password" id="confirm" name="confirm" minlength="8" maxlength="1024" autocomplete="new-password" required>
+                <input type="password" id="confirm" name="confirm" minlength="12" maxlength="72" autocomplete="new-password" required>
             </div>
             <button type="submit" class="convert-button"><?= htmlentities(app_text("change_password_submit"), ENT_QUOTES, "UTF-8") ?></button>
         </form>

@@ -48,19 +48,51 @@ function valid_username($username)
     return is_string($username) && preg_match('/^[A-Za-z0-9_][A-Za-z0-9_.-]{2,49}$/D', $username) === 1;
 }
 
-function password_validation_error($password, $confirm)
+const PASSWORD_MIN_CHARACTERS = 12;
+const PASSWORD_MAX_BYTES = 72;
+
+/**
+ * PASSWORD_DEFAULT is bcrypt in the supported PHP environment and bcrypt only
+ * consumes the first 72 bytes. Reject longer inputs before hashing so distinct
+ * passwords cannot silently become equivalent after truncation.
+ */
+function password_policy_error($password)
 {
-    if (!is_string($password) || strlen($password) > 1024 || !preg_match('//u', $password)) {
-        return "Password must be valid text no longer than 1024 bytes.";
+    if (!is_string($password)) {
+        return "Password must be valid UTF-8 text without null bytes.";
+    }
+    if (strlen($password) > PASSWORD_MAX_BYTES) {
+        return "Password must be no longer than 72 UTF-8 bytes.";
+    }
+    if (!preg_match('//u', $password) || str_contains($password, "\0")) {
+        return "Password must be valid UTF-8 text without null bytes.";
     }
     preg_match_all('/./us', $password, $characters);
-    if (count($characters[0]) < 12) {
-        return "Password must be at least 12 characters long.";
+    if (count($characters[0]) < PASSWORD_MIN_CHARACTERS) {
+        return "Password must be at least 12 Unicode characters long.";
+    }
+    return null;
+}
+
+function password_validation_error($password, $confirm)
+{
+    $policyError = password_policy_error($password);
+    if ($policyError !== null) {
+        return $policyError;
     }
     if (!is_string($confirm) || !hash_equals($password, $confirm)) {
         return "Passwords do not match.";
     }
     return null;
+}
+
+/** Hash only passwords accepted by the shared policy. */
+function hash_user_password($password)
+{
+    if (password_policy_error($password) !== null) {
+        return false;
+    }
+    return password_hash($password, PASSWORD_DEFAULT);
 }
 
 function insert_initial_free_plan_assignment($conn, $userId, $source)
@@ -80,7 +112,10 @@ function insert_initial_free_plan_assignment($conn, $userId, $source)
 
 function create_user($conn, $username, $email, $password, $role)
 {
-    $hash = password_hash($password, PASSWORD_DEFAULT);
+    $hash = hash_user_password($password);
+    if ($hash === false) {
+        return false;
+    }
     if (!mysqli_begin_transaction($conn)) {
         return false;
     }
@@ -118,7 +153,10 @@ function registration_validation_error($username, $email, $password, $confirm)
 /** Registration always assigns the ordinary user role and stores only a token hash. */
 function register_user($conn, $username, $email, $password, $verificationTokenHash)
 {
-    $hash = password_hash($password, PASSWORD_DEFAULT);
+    $hash = hash_user_password($password);
+    if ($hash === false) {
+        return false;
+    }
     if (!mysqli_begin_transaction($conn)) {
         return false;
     }
@@ -189,7 +227,10 @@ function find_user_by_reset_token($conn, $token_hash)
 
 function update_password($conn, $user_id, $password)
 {
-    $hash = password_hash($password, PASSWORD_DEFAULT);
+    $hash = hash_user_password($password);
+    if ($hash === false) {
+        return false;
+    }
     $sql = "UPDATE users SET password_hash = ?, reset_token_hash = NULL, reset_expires = NULL WHERE id = ?";
     return db_run($conn, $sql, "si", [$hash, $user_id]) !== false;
 }
